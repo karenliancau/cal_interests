@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>地铁跑酷</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+        }
+        #gameContainer {
+            position: relative;
+            width: 400px;
+            height: 700px;
+        }
+        canvas {
+            border-radius: 12px;
+            box-shadow: 0 0 30px rgba(0, 200, 255, 0.3);
+        }
+        #startScreen, #gameOverScreen {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.85);
+            border-radius: 12px;
+            z-index: 10;
+        }
+        #gameOverScreen { display: none; }
+        h1 {
+            font-size: 42px;
+            color: #00e5ff;
+            text-shadow: 0 0 20px #00e5ff;
+            margin-bottom: 10px;
+        }
+        .subtitle {
+            color: #aaa;
+            font-size: 14px;
+            margin-bottom: 30px;
+        }
+        .btn {
+            padding: 14px 50px;
+            font-size: 20px;
+            border: 2px solid #00e5ff;
+            background: transparent;
+            color: #00e5ff;
+            border-radius: 30px;
+            cursor: pointer;
+            transition: all 0.3s;
+            margin: 8px;
+        }
+        .btn:hover {
+            background: #00e5ff;
+            color: #1a1a2e;
+            box-shadow: 0 0 20px #00e5ff;
+        }
+        .controls-info {
+            color: #888;
+            font-size: 13px;
+            margin-top: 25px;
+            text-align: center;
+            line-height: 2;
+        }
+        .controls-info span {
+            color: #00e5ff;
+            border: 1px solid #00e5ff;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+        }
+        #finalScore {
+            font-size: 48px;
+            color: #ffd700;
+            text-shadow: 0 0 15px #ffd700;
+            margin: 15px 0;
+        }
+        #highScoreDisplay {
+            color: #aaa;
+            font-size: 16px;
+            margin-bottom: 20px;
+        }
+        /* Mobile touch controls */
+        #touchControls {
+            display: none;
+            position: absolute;
+            bottom: 10px;
+            left: 0;
+            width: 100%;
+            justify-content: space-around;
+            z-index: 5;
+            padding: 0 10px;
+        }
+        .touch-btn {
+            width: 60px;
+            height: 60px;
+            border-radius: 50%;
+            border: 2px solid rgba(0, 229, 255, 0.5);
+            background: rgba(0, 229, 255, 0.15);
+            color: #00e5ff;
+            font-size: 24px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        @media (pointer: coarse) {
+            #touchControls { display: flex; }
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="400" height="700"></canvas>
+
+        <div id="startScreen">
+            <h1>地铁跑酷</h1>
+            <p class="subtitle">Subway Runner</p>
+            <button class="btn" id="startBtn">开始游戏</button>
+            <div class="controls-info">
+                <span>A</span> / <span>&larr;</span> 向左 &nbsp;
+                <span>D</span> / <span>&rarr;</span> 向右<br>
+                <span>W</span> / <span>&uarr;</span> 跳跃 &nbsp;
+                <span>S</span> / <span>&darr;</span> 滑铲<br>
+                手机左右滑动移动，上滑跳跃，下滑滑铲
+            </div>
+        </div>
+
+        <div id="gameOverScreen">
+            <h1 style="font-size:32px; color:#ff4444; text-shadow:0 0 20px #ff4444;">游戏结束</h1>
+            <div id="finalScore">0</div>
+            <div id="highScoreDisplay">最高分: 0</div>
+            <button class="btn" id="restartBtn">再来一次</button>
+        </div>
+
+        <div id="touchControls">
+            <button class="touch-btn" id="touchLeft">&larr;</button>
+            <button class="touch-btn" id="touchUp">&uarr;</button>
+            <button class="touch-btn" id="touchDown">&darr;</button>
+            <button class="touch-btn" id="touchRight">&rarr;</button>
+        </div>
+    </div>
+
+    <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width;
+    const H = canvas.height;
+
+    // Game state
+    let gameRunning = false;
+    let score = 0;
+    let highScore = parseInt(localStorage.getItem('subwayHighScore') || '0');
+    let speed = 5;
+    let frameCount = 0;
+
+    // Lanes: 3 lanes
+    const LANE_WIDTH = W / 3;
+    const LANES = [LANE_WIDTH * 0.5, LANE_WIDTH * 1.5, LANE_WIDTH * 2.5];
+
+    // Player
+    const player = {
+        lane: 1,
+        x: LANES[1],
+        targetX: LANES[1],
+        y: H - 160,
+        width: 40,
+        height: 70,
+        jumping: false,
+        jumpY: 0,
+        jumpVelocity: 0,
+        sliding: false,
+        slideTimer: 0,
+        moveSpeed: 0,
+    };
+
+    // Obstacles & coins
+    let obstacles = [];
+    let coins = [];
+    let particles = [];
+    let trackOffset = 0;
+    let coinCount = 0;
+
+    // Colors
+    const COLORS = {
+        track: '#2a2a4a',
+        trackLine: '#3a3a6a',
+        obstacle: ['#ff4444', '#ff6644', '#cc3333'],
+        coin: '#ffd700',
+        player: '#00e5ff',
+        playerDark: '#0099aa',
+        sky: '#0f0f23',
+    };
+
+    // Input
+    const keys = {};
+    document.addEventListener('keydown', e => {
+        keys[e.key] = true;
+        if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+    });
+    document.addEventListener('keyup', e => keys[e.key] = false);
+
+    // Touch / swipe
+    let touchStartX = 0, touchStartY = 0;
+    canvas.addEventListener('touchstart', e => {
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        e.preventDefault();
+    }, { passive: false });
+    canvas.addEventListener('touchend', e => {
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        const dy = e.changedTouches[0].clientY - touchStartY;
+        if (Math.abs(dx) > Math.abs(dy)) {
+            if (dx > 30) moveRight();
+            else if (dx < -30) moveLeft();
+        } else {
+            if (dy < -30) jump();
+            else if (dy > 30) slide();
+        }
+        e.preventDefault();
+    }, { passive: false });
+
+    // Touch buttons
+    document.getElementById('touchLeft')?.addEventListener('touchstart', e => { moveLeft(); e.preventDefault(); });
+    document.getElementById('touchRight')?.addEventListener('touchstart', e => { moveRight(); e.preventDefault(); });
+    document.getElementById('touchUp')?.addEventListener('touchstart', e => { jump(); e.preventDefault(); });
+    document.getElementById('touchDown')?.addEventListener('touchstart', e => { slide(); e.preventDefault(); });
+
+    function moveLeft() {
+        if (player.lane > 0) {
+            player.lane--;
+            player.targetX = LANES[player.lane];
+        }
+    }
+    function moveRight() {
+        if (player.lane < 2) {
+            player.lane++;
+            player.targetX = LANES[player.lane];
+        }
+    }
+    function jump() {
+        if (!player.jumping) {
+            player.jumping = true;
+            player.jumpVelocity = -14;
+        }
+    }
+    function slide() {
+        if (!player.sliding && !player.jumping) {
+            player.sliding = true;
+            player.slideTimer = 30;
+        }
+    }
+
+    function handleInput() {
+        if (keys['ArrowLeft'] || keys['a'] || keys['A']) { moveLeft(); keys['ArrowLeft'] = keys['a'] = keys['A'] = false; }
+        if (keys['ArrowRight'] || keys['d'] || keys['D']) { moveRight(); keys['ArrowRight'] = keys['d'] = keys['D'] = false; }
+        if (keys['ArrowUp'] || keys['w'] || keys['W'] || keys[' ']) { jump(); keys['ArrowUp'] = keys['w'] = keys['W'] = keys[' '] = false; }
+        if (keys['ArrowDown'] || keys['s'] || keys['S']) { slide(); keys['ArrowDown'] = keys['s'] = keys['S'] = false; }
+    }
+
+    function spawnObstacle() {
+        const lane = Math.floor(Math.random() * 3);
+        const types = ['box', 'barrier', 'train'];
+        const type = types[Math.floor(Math.random() * types.length)];
+        let w, h;
+        if (type === 'box') { w = 50; h = 50; }
+        else if (type === 'barrier') { w = 80; h = 30; }
+        else { w = 60; h = 120; }
+        obstacles.push({ x: LANES[lane], y: -h, width: w, height: h, lane, type });
+    }
+
+    function spawnCoin() {
+        const lane = Math.floor(Math.random() * 3);
+        coins.push({ x: LANES[lane], y: -20, lane, collected: false, size: 14 });
+    }
+
+    function addParticles(x, y, color, count) {
+        for (let i = 0; i < count; i++) {
+            particles.push({
+                x, y,
+                vx: (Math.random() - 0.5) * 6,
+                vy: (Math.random() - 0.5) * 6 - 2,
+                life: 20 + Math.random() * 15,
+                color,
+                size: 2 + Math.random() * 3,
+            });
+        }
+    }
+
+    function update() {
+        frameCount++;
+        score += Math.floor(speed / 5);
+        speed = 5 + Math.floor(score / 500) * 0.5;
+        if (speed > 15) speed = 15;
+        trackOffset = (trackOffset + speed) % 40;
+
+        handleInput();
+
+        // Smooth lane movement
+        const dx = player.targetX - player.x;
+        player.x += dx * 0.2;
+
+        // Jump
+        if (player.jumping) {
+            player.jumpY += player.jumpVelocity;
+            player.jumpVelocity += 0.8;
+            if (player.jumpY >= 0) {
+                player.jumpY = 0;
+                player.jumping = false;
+            }
+        }
+
+        // Slide
+        if (player.sliding) {
+            player.slideTimer--;
+            if (player.slideTimer <= 0) player.sliding = false;
+        }
+
+        // Spawn
+        if (frameCount % Math.max(40, 80 - Math.floor(score / 200)) === 0) spawnObstacle();
+        if (frameCount % 25 === 0) spawnCoin();
+
+        // Update obstacles
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+            obstacles[i].y += speed;
+            if (obstacles[i].y > H + 100) {
+                obstacles.splice(i, 1);
+                continue;
+            }
+            // Collision
+            const o = obstacles[i];
+            const ph = player.sliding ? player.height * 0.4 : player.height;
+            const py = player.y + player.jumpY + (player.sliding ? player.height * 0.6 : 0);
+            if (Math.abs(o.x - player.x) < (o.width + player.width) / 2 &&
+                py < o.y + o.height && py + ph > o.y) {
+                // Sliding under barriers
+                if (player.sliding && o.type === 'barrier') continue;
+                // Jumping over boxes
+                if (player.jumping && player.jumpY < -40 && o.type === 'box') continue;
+                gameOver();
+                return;
+            }
+        }
+
+        // Update coins
+        for (let i = coins.length - 1; i >= 0; i--) {
+            coins[i].y += speed;
+            if (coins[i].y > H + 50) { coins.splice(i, 1); continue; }
+            const c = coins[i];
+            const py = player.y + player.jumpY;
+            if (!c.collected && Math.abs(c.x - player.x) < 30 && Math.abs(c.y - py) < 40) {
+                c.collected = true;
+                coinCount++;
+                score += 50;
+                addParticles(c.x, c.y, COLORS.coin, 8);
+                coins.splice(i, 1);
+            }
+        }
+
+        // Particles
+        for (let i = particles.length - 1; i >= 0; i--) {
+            const p = particles[i];
+            p.x += p.vx;
+            p.y += p.vy;
+            p.life--;
+            if (p.life <= 0) particles.splice(i, 1);
+        }
+    }
+
+    function draw() {
+        // Background gradient
+        const grad = ctx.createLinearGradient(0, 0, 0, H);
+        grad.addColorStop(0, '#0f0f23');
+        grad.addColorStop(1, '#1a1a3e');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+
+        // Track
+        ctx.fillStyle = COLORS.track;
+        ctx.fillRect(30, 0, W - 60, H);
+
+        // Track lines
+        ctx.strokeStyle = COLORS.trackLine;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([20, 20]);
+        for (let i = 1; i < 3; i++) {
+            ctx.beginPath();
+            ctx.moveTo(30 + (W - 60) / 3 * i, -40 + trackOffset);
+            for (let y = -40 + trackOffset; y < H; y += 40) {
+                ctx.moveTo(30 + (W - 60) / 3 * i, y);
+                ctx.lineTo(30 + (W - 60) / 3 * i, y + 20);
+            }
+            ctx.stroke();
+        }
+        ctx.setLineDash([]);
+
+        // Track edges (rails)
+        ctx.strokeStyle = '#555';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(30, 0); ctx.lineTo(30, H);
+        ctx.moveTo(W - 30, 0); ctx.lineTo(W - 30, H);
+        ctx.stroke();
+
+        // Obstacles
+        obstacles.forEach(o => {
+            ctx.save();
+            if (o.type === 'train') {
+                // Train car
+                const tGrad = ctx.createLinearGradient(o.x - o.width/2, 0, o.x + o.width/2, 0);
+                tGrad.addColorStop(0, '#4444aa');
+                tGrad.addColorStop(0.5, '#5555cc');
+                tGrad.addColorStop(1, '#4444aa');
+                ctx.fillStyle = tGrad;
+                ctx.fillRect(o.x - o.width/2, o.y, o.width, o.height);
+                // Windows
+                ctx.fillStyle = '#aaddff';
+                for (let wy = o.y + 15; wy < o.y + o.height - 15; wy += 25) {
+                    ctx.fillRect(o.x - o.width/2 + 8, wy, o.width - 16, 12);
+                }
+                // Border
+                ctx.strokeStyle = '#3333aa';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(o.x - o.width/2, o.y, o.width, o.height);
+            } else if (o.type === 'barrier') {
+                ctx.fillStyle = '#ffaa00';
+                ctx.fillRect(o.x - o.width/2, o.y, o.width, o.height);
+                // Stripes
+                ctx.fillStyle = '#000';
+                for (let sx = o.x - o.width/2; sx < o.x + o.width/2; sx += 16) {
+                    ctx.fillRect(sx, o.y, 8, o.height);
+                }
+            } else {
+                // Box
+                ctx.fillStyle = COLORS.obstacle[0];
+                ctx.fillRect(o.x - o.width/2, o.y, o.width, o.height);
+                ctx.fillStyle = COLORS.obstacle[2];
+                ctx.fillRect(o.x - o.width/2, o.y, o.width, 8);
+                ctx.strokeStyle = '#aa2222';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(o.x - o.width/2, o.y, o.width, o.height);
+                // X mark
+                ctx.strokeStyle = '#fff';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(o.x - 12, o.y + 12);
+                ctx.lineTo(o.x + 12, o.y + o.height - 12);
+                ctx.moveTo(o.x + 12, o.y + 12);
+                ctx.lineTo(o.x - 12, o.y + o.height - 12);
+                ctx.stroke();
+            }
+            ctx.restore();
+        });
+
+        // Coins
+        coins.forEach(c => {
+            if (c.collected) return;
+            ctx.save();
+            ctx.beginPath();
+            const pulse = Math.sin(frameCount * 0.1) * 2;
+            ctx.arc(c.x, c.y, c.size + pulse, 0, Math.PI * 2);
+            ctx.fillStyle = COLORS.coin;
+            ctx.fill();
+            ctx.strokeStyle = '#aa8800';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            // $ symbol
+            ctx.fillStyle = '#aa8800';
+            ctx.font = 'bold 12px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('$', c.x, c.y);
+            ctx.restore();
+        });
+
+        // Player
+        const py = player.y + player.jumpY;
+        ctx.save();
+        if (player.sliding) {
+            // Sliding player
+            ctx.fillStyle = COLORS.player;
+            ctx.fillRect(player.x - player.width/2 - 5, py + player.height * 0.6, player.width + 10, player.height * 0.4);
+            ctx.fillStyle = COLORS.playerDark;
+            ctx.fillRect(player.x - player.width/2 - 5, py + player.height * 0.6, player.width + 10, 6);
+        } else {
+            // Shadow
+            if (player.jumping) {
+                ctx.fillStyle = 'rgba(0,0,0,0.3)';
+                ctx.beginPath();
+                ctx.ellipse(player.x, player.y + player.height, 25, 8, 0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Body
+            const bGrad = ctx.createLinearGradient(player.x - player.width/2, py, player.x + player.width/2, py);
+            bGrad.addColorStop(0, COLORS.playerDark);
+            bGrad.addColorStop(0.5, COLORS.player);
+            bGrad.addColorStop(1, COLORS.playerDark);
+            ctx.fillStyle = bGrad;
+            // Rounded body
+            const bx = player.x - player.width/2;
+            const bw = player.width;
+            const bh = player.height;
+            ctx.beginPath();
+            ctx.moveTo(bx + 8, py);
+            ctx.lineTo(bx + bw - 8, py);
+            ctx.quadraticCurveTo(bx + bw, py, bx + bw, py + 8);
+            ctx.lineTo(bx + bw, py + bh - 8);
+            ctx.quadraticCurveTo(bx + bw, py + bh, bx + bw - 8, py + bh);
+            ctx.lineTo(bx + 8, py + bh);
+            ctx.quadraticCurveTo(bx, py + bh, bx, py + bh - 8);
+            ctx.lineTo(bx, py + 8);
+            ctx.quadraticCurveTo(bx, py, bx + 8, py);
+            ctx.fill();
+
+            // Head
+            ctx.beginPath();
+            ctx.arc(player.x, py - 5, 16, 0, Math.PI * 2);
+            ctx.fillStyle = COLORS.player;
+            ctx.fill();
+            // Eyes
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.arc(player.x - 5, py - 7, 4, 0, Math.PI * 2);
+            ctx.arc(player.x + 5, py - 7, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#111';
+            ctx.beginPath();
+            ctx.arc(player.x - 4, py - 7, 2, 0, Math.PI * 2);
+            ctx.arc(player.x + 6, py - 7, 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Arms animation
+            const armSwing = Math.sin(frameCount * 0.3) * 8;
+            ctx.strokeStyle = COLORS.player;
+            ctx.lineWidth = 5;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(player.x - player.width/2, py + 15);
+            ctx.lineTo(player.x - player.width/2 - 10, py + 30 + armSwing);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(player.x + player.width/2, py + 15);
+            ctx.lineTo(player.x + player.width/2 + 10, py + 30 - armSwing);
+            ctx.stroke();
+
+            // Legs animation
+            const legSwing = Math.sin(frameCount * 0.3) * 10;
+            ctx.beginPath();
+            ctx.moveTo(player.x - 8, py + bh);
+            ctx.lineTo(player.x - 12, py + bh + 15 + (player.jumping ? -5 : legSwing));
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(player.x + 8, py + bh);
+            ctx.lineTo(player.x + 12, py + bh + 15 + (player.jumping ? -5 : -legSwing));
+            ctx.stroke();
+        }
+        ctx.restore();
+
+        // Particles
+        particles.forEach(p => {
+            ctx.globalAlpha = p.life / 35;
+            ctx.fillStyle = p.color;
+            ctx.fillRect(p.x - p.size/2, p.y - p.size/2, p.size, p.size);
+        });
+        ctx.globalAlpha = 1;
+
+        // HUD
+        // Score
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.fillRect(0, 0, W, 50);
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 22px Arial';
+        ctx.textAlign = 'left';
+        ctx.fillText(`分数: ${score}`, 15, 33);
+        // Coins
+        ctx.fillStyle = COLORS.coin;
+        ctx.font = 'bold 20px Arial';
+        ctx.textAlign = 'right';
+        ctx.fillText(`$ ${coinCount}`, W - 15, 33);
+        // Speed indicator
+        ctx.fillStyle = '#00e5ff';
+        ctx.font = '12px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText(`速度 x${speed.toFixed(1)}`, W/2, 33);
+    }
+
+    function gameLoop() {
+        if (!gameRunning) return;
+        update();
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    function startGame() {
+        gameRunning = true;
+        score = 0;
+        coinCount = 0;
+        speed = 5;
+        frameCount = 0;
+        player.lane = 1;
+        player.x = LANES[1];
+        player.targetX = LANES[1];
+        player.jumping = false;
+        player.jumpY = 0;
+        player.sliding = false;
+        obstacles = [];
+        coins = [];
+        particles = [];
+        document.getElementById('startScreen').style.display = 'none';
+        document.getElementById('gameOverScreen').style.display = 'none';
+        gameLoop();
+    }
+
+    function gameOver() {
+        gameRunning = false;
+        addParticles(player.x, player.y, '#ff4444', 20);
+        // Final draw with particles
+        draw();
+
+        if (score > highScore) {
+            highScore = score;
+            localStorage.setItem('subwayHighScore', highScore.toString());
+        }
+        document.getElementById('finalScore').textContent = score;
+        document.getElementById('highScoreDisplay').textContent = `最高分: ${highScore}`;
+        document.getElementById('gameOverScreen').style.display = 'flex';
+    }
+
+    document.getElementById('startBtn').addEventListener('click', startGame);
+    document.getElementById('restartBtn').addEventListener('click', startGame);
+
+    // Allow Enter/Space to start
+    document.addEventListener('keydown', e => {
+        if (!gameRunning && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            startGame();
+        }
+    });
+    </script>
+</body>
+</html>
